@@ -1,0 +1,7 @@
+streamlit
+pandas
+folium
+numpy
+shapely
+pyproj
+streamlit-folium
