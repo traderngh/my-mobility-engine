@@ -56,9 +56,10 @@ def load_base_db(path: str):
     except Exception:
         df = pd.read_csv(path, encoding="cp949")
 
+    # 오타 수정 완료: '경度' -> '경도'
     df = (
         df
-        .dropna(subset=["위도", "경度"])
+        .dropna(subset=["위도", "경도"])
         .rename(columns={"위도": "lat", "경도": "lng"})
     )
 
@@ -194,9 +195,8 @@ with col_map:
         near_road_threshold_m = st.slider("인접 도로 자동 매핑 거리 (m)", 100.0, 3000.0, 1500.0, 100.0)
 
     # -----------------------------------------------------
-    # 실시간 좌표 축적형 지도 구성 (Fragment 격리 제거하여 즉각 반영)
+    # 실시간 좌표 축적형 지도 구성
     # -----------------------------------------------------
-    # 사용자가 선을 입력할 베이스 지도 정의
     if st.session_state.active_path:
         start_center = st.session_state.active_path[-1]
     else:
@@ -235,7 +235,7 @@ with col_map:
                 popup=f"{i+1}번째 경로점"
             ).add_to(base_map)
 
-    # 실시간으로 동기화하되, Draw 인터페이스를 완전히 도려내어 충돌 유실을 차단
+    # 실시간 데이터 연동
     map_data = st_folium(
         base_map,
         height=450,
@@ -243,11 +243,10 @@ with col_map:
         key=f"touch_input_map_{st.session_state.map_instance_id}"
     )
 
-    # 모바일 브라우저의 가장 순수한 터치 다운(last_clicked) 이벤트 가로채기 적용
+    # 모바일 브라우저 터치 팝업 좌표 큐 연동
     if map_data and map_data.get("last_clicked"):
         clicked_pt = [map_data["last_clicked"]["lat"], map_data["last_clicked"]["lng"]]
         
-        # 중복 이벤트 트리거 방지 로직 결합
         if not st.session_state.active_path or st.session_state.active_path[-1] != clicked_pt:
             st.session_state.active_path.append(clicked_pt)
             st.rerun()
