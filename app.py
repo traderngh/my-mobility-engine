@@ -128,6 +128,7 @@ def run_dispatch_engine(
     raw_line_wgs84 = LineString([(c[1], c[0]) for c in path_coords])
     raw_line_utmk = transform(to_utmk, raw_line_wgs84)
 
+    # 드래그 특성상 미세 좌표가 많이 찍히므로, Douglas-Peucker 가속이 필수적입니다.
     simplified_line_utmk = raw_line_utmk.simplify(simplify_m, preserve_topology=True)
     simplified_line_wgs84 = transform(to_wgs84, simplified_line_utmk)
 
@@ -221,7 +222,7 @@ if "global_path" not in st.session_state:
 # =========================================================
 
 st.title("📦 AI 모빌리티 배차 관제 엔진 vFinal")
-st.caption("정밀 투영계(EPSG:5179) + STRtree 공간 가속 + 모바일 터치 자동 종료 방어 + 국문 고해상도 Vworld 지도 연동")
+st.caption("정밀 투영계(EPSG:5179) + STRtree 공간 가속 + 모바일 연속 드래그(자유곡선) 그리기 연동")
 st.write("---")
 
 col_map, col_result = st.columns([13, 11])
@@ -250,7 +251,7 @@ with col_map:
     def render_interactive_map():
         base_map = folium.Map(location=DEFAULT_CENTER, zoom_start=11, control_scale=True)
         
-        # 100% 한글 표기 브이월드(Vworld) 공공 배경지도 레이어 적용
+        # 100% 한글 브이월드(Vworld) 공공 배경지도
         folium.TileLayer(
             tiles="https://xdworld.vworld.kr/2d/Base/service/{z}/{x}/{y}.png",
             attr="Vworld",
@@ -259,11 +260,23 @@ with col_map:
             control=True
         ).add_to(base_map)
         
+        # 모바일 연속 드래그(그리기) 인식을 위한 플러그인 튜닝 옵션
         draw_plugin = Draw(
             export=False,
             position="topright",
             draw_options={
-                "polyline": {"allowIntersection": True, "shapeOptions": {"color": "#00B0FF", "weight": 6, "opacity": 0.95}},
+                "polyline": {
+                    "allowIntersection": True,
+                    "repeatMode": False,
+                    "guidelineDistance": 10, # 드래그 감도 최적화
+                    "maxPoints": 1000,
+                    "shapeOptions": {
+                        "color": "#00B0FF",
+                        "weight": 6,
+                        "opacity": 0.95,
+                        "clickable": False
+                    }
+                },
                 "polygon": False, "rectangle": False, "circle": False, "marker": False, "circlemarker": False
             }
         )
@@ -312,7 +325,6 @@ if current_path:
 if current_path and polygon_wgs84 is not None:
     result_map = folium.Map(location=current_path[0], zoom_start=11, control_scale=True)
     
-    # 결과 지도 역시 한글 지도로 통일
     folium.TileLayer(
         tiles="https://xdworld.vworld.kr/2d/Base/service/{z}/{x}/{y}.png",
         attr="Vworld",
@@ -355,8 +367,8 @@ with col_result:
             st.dataframe(result_df[export_columns], use_container_width=True, hide_index=True)
     else:
         st.info("""
-💡 **모바일 사용 방법 안내**
-1. 지도의 우측 상단 **선 그리기 아이콘**을 선택합니다.
-2. 갤럭시 화면에 원하는 경로를 터치하여 쭉 이어 그립니다.
-3. **[중요!]** 모바일 터치 오작동으로 선이 3~4번째에서 제멋대로 끊겨도 당황하지 마세요! 이미 끊긴 선을 기준으로 하단 연산은 돌아갑니다. 만약 선을 완벽하게 새로 다시 그리고 싶다면 상단의 **"🔄 전체 초기화"** 버튼을 누르고 다시 슥슥 그려주시면 됩니다.
+💡 **모바일 드래그 그리기 안내**
+1. 지도의 우측 상단 **선 그리기 아이콘**을 터치합니다.
+2. 손가락을 떼지 않고 지도 위에 주행 경로를 **그림 그리듯 부드럽게 슥 드래그**해 주세요.
+3. 드래그가 끝나고 손을 떼면 그 궤적을 따라 관제 연산과 한글 매핑이 즉시 시작됩니다.
 """)
