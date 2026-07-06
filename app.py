@@ -13,16 +13,16 @@ from pyproj import Transformer, CRS
 from streamlit_folium import st_folium
 
 # =========================================================
-# PAGE CONFIG
+# 페이지 설정 (모바일 최적화 반응형 wide 레이아웃)
 # =========================================================
 
 st.set_page_config(
-    page_title="AI Mobility Dispatch Engine vFinal",
+    page_title="AI 모빌리티 배차 관제 엔진 vFinal",
     layout="wide"
 )
 
 # =========================================================
-# CONSTANTS
+# 상수 설정
 # =========================================================
 
 EPSILON = 1e-6
@@ -32,7 +32,7 @@ DEFAULT_CENTER = [37.5665, 126.9780]
 CSV_PATH = "법정동좌표_좌표완성.csv"
 
 # =========================================================
-# CRS
+# 좌표계 정의 (WGS84 <-> UTM-K 수치 매핑)
 # =========================================================
 
 WGS84 = CRS.from_epsg(4326)
@@ -51,7 +51,7 @@ to_wgs84 = Transformer.from_crs(
 ).transform
 
 # =========================================================
-# DATA LOAD
+# 데이터 로드 데이터베이스
 # =========================================================
 
 @st.cache_data(show_spinner=False)
@@ -90,11 +90,11 @@ try:
     df_base = load_base_db(CSV_PATH)
 
 except Exception as e:
-    st.error(f"GIS DB 로드 실패: {e}")
+    st.error(f"GIS 데이터베이스 로드 실패: {e}")
     st.stop()
 
 # =========================================================
-# UTILS
+# 유틸리티 함수
 # =========================================================
 
 def safe_unit_vector(vec: np.ndarray):
@@ -111,11 +111,11 @@ def get_nearest_segment(tree, segments, point):
 
     nearest_result = tree.nearest(point)
 
-    # shapely 2.x
+    # shapely 2.x 가속 엔진 대응
     if hasattr(nearest_result, "coords"):
         return nearest_result
 
-    # shapely 1.x fallback
+    # shapely 1.x 예외 처리 예비층
     return segments[nearest_result]
 
 
@@ -137,7 +137,7 @@ def select_recent_segments(segments, recent_n):
 
 
 # =========================================================
-# CORE ENGINE
+# 코어 관제 연산 엔진
 # =========================================================
 
 def run_dispatch_engine(
@@ -159,7 +159,7 @@ def run_dispatch_engine(
         }
 
     # -----------------------------------------------------
-    # RAW LINE
+    # 원본 경로 생성
     # -----------------------------------------------------
 
     raw_line_wgs84 = LineString([
@@ -173,7 +173,7 @@ def run_dispatch_engine(
     )
 
     # -----------------------------------------------------
-    # SIMPLIFICATION
+    # 모바일 가속을 위한 실시간 단순화 경로 (Douglas-Peucker)
     # -----------------------------------------------------
 
     simplified_line_utmk = raw_line_utmk.simplify(
@@ -187,14 +187,14 @@ def run_dispatch_engine(
     )
 
     # -----------------------------------------------------
-    # DISTANCE METRICS
+    # 주행 거리 통계 산출
     # -----------------------------------------------------
 
     raw_km = raw_line_utmk.length / 1000.0
     simplified_km = simplified_line_utmk.length / 1000.0
 
     # -----------------------------------------------------
-    # CORRIDOR BUFFER
+    # 관제 회랑 버퍼 영역 생성 (Prepared Geometry 최적화 적용)
     # -----------------------------------------------------
 
     corridor_poly_utmk = simplified_line_utmk.buffer(
@@ -209,7 +209,7 @@ def run_dispatch_engine(
     prepared_corridor = prep(corridor_poly_utmk)
 
     # -----------------------------------------------------
-    # BBOX PREFILTER
+    # 경계 상자(BBox) 고속 사전 필터링
     # -----------------------------------------------------
 
     min_lng, min_lat, max_lng, max_lat = (
@@ -236,7 +236,7 @@ def run_dispatch_engine(
         }
 
     # -----------------------------------------------------
-    # SEGMENTS
+    # 세그먼트 변환 및 탐색 트리(STRtree) 구축
     # -----------------------------------------------------
 
     line_coords = list(
@@ -275,7 +275,7 @@ def run_dispatch_engine(
     )
 
     # -----------------------------------------------------
-    # MAIN FILTER LOOP
+    # 메인 필터링 연산 루프 (공간 가속 및 쇼트서킷 알고리즘)
     # -----------------------------------------------------
 
     valid_indices = []
@@ -290,14 +290,14 @@ def run_dispatch_engine(
         point = Point(px, py)
 
         # ---------------------------------------------
-        # Fast boundary rejection
+        # 1차 검증: 실시간 회랑 외부 경계 탐지 고속 거부
         # ---------------------------------------------
 
         if not prepared_corridor.covers(point):
             continue
 
         # ---------------------------------------------
-        # Nearest segment
+        # 최인접 선분 검색 및 거리 산출
         # ---------------------------------------------
 
         nearest_seg = get_nearest_segment(
@@ -311,7 +311,7 @@ def run_dispatch_engine(
         )
 
         # ---------------------------------------------
-        # SHORT CIRCUIT FAST PASS
+        # 2차 검증: 초인접 권역 검사 생략 자동 매핑 (쇼트서킷)
         # ---------------------------------------------
 
         if road_distance_m <= near_road_threshold_m:
@@ -320,7 +320,7 @@ def run_dispatch_engine(
             continue
 
         # ---------------------------------------------
-        # Heading vector
+        # 진행 방향 벡터(Heading Vector) 연산
         # ---------------------------------------------
 
         seg_start = nearest_seg.coords[0]
@@ -339,7 +339,7 @@ def run_dispatch_engine(
             continue
 
         # ---------------------------------------------
-        # Target vector
+        # 목적지 벡터(Target Vector) 연산
         # ---------------------------------------------
 
         target_vector = np.array([
@@ -357,7 +357,7 @@ def run_dispatch_engine(
             continue
 
         # ---------------------------------------------
-        # Dot product
+        # 내적(Dot Product) 연산 및 클리핑 안전장치
         # ---------------------------------------------
 
         dot = np.clip(
@@ -370,7 +370,7 @@ def run_dispatch_engine(
         )
 
         # ---------------------------------------------
-        # Final cone filter
+        # 3차 검증: 전방 진행 시야각(Cone) 필터 통과 판단
         # ---------------------------------------------
 
         if dot >= cos_threshold:
@@ -378,7 +378,7 @@ def run_dispatch_engine(
             valid_indices.append(idx)
 
     # -----------------------------------------------------
-    # RESULT
+    # 정렬 및 인덱스 매핑 최종 결과 도출
     # -----------------------------------------------------
 
     result_df = df.loc[
@@ -399,47 +399,47 @@ def run_dispatch_engine(
     }
 
 # =========================================================
-# SESSION STATE
+# 세션 상태 초기화 (모바일 라이프사이클 처리)
 # =========================================================
 
 if "map_instance_id" not in st.session_state:
     st.session_state.map_instance_id = 0
 
 # =========================================================
-# UI
+# 사용자 인터페이스 (UI) 구성 요소 - 100% 국문 변환 완료
 # =========================================================
 
-st.title("📦 AI Mobility Dispatch Engine vFinal")
+st.title("📦 AI 모빌리티 배차 관제 엔진 vFinal")
 
 st.caption(
-    "EPSG:5179 + STRtree + Heading Cone + Corridor Buffer + "
-    "Douglas-Peucker Simplification + Temporal Window"
+    "정밀 투영계(EPSG:5179) + STRtree 공간 가속 + 진행 시야각 필터 + "
+    "실시간 버퍼 회랑 + Douglas-Peucker 데이터 경량화 + 시계열 윈도우 팩터"
 )
 
 st.write("---")
 
+# 모바일 세로 배치 자동 호환을 위한 컬럼 레이아웃 선언
 col_map, col_result = st.columns([13, 11])
 
 # =========================================================
-# LEFT PANEL
+# 좌측 제어반 및 관제 맵 구성
 # =========================================================
 
 with col_map:
 
-    st.subheader("🗺️ Real-time Dispatch Corridor Map")
+    st.subheader("🗺️ 실시간 매핑 관제 지도")
 
     if st.button(
         "🔄 전체 초기화",
         use_container_width=True
     ):
-
         st.session_state.map_instance_id += 1
         st.rerun()
 
-    st.write("### ⚙️ Engine Parameters")
+    st.write("### ⚙️ 관제 파라미터 제어")
 
     corridor_km = st.slider(
-        "Corridor Buffer Radius (km)",
+        "관제 회랑 반경 (km)",
         0.5,
         10.0,
         5.0,
@@ -447,17 +447,17 @@ with col_map:
     )
 
     heading_angle_deg = st.slider(
-        "Heading Cone Angle (deg)",
+        "전방 진행 시야각 (도)",
         30,
         180,
         60,
         5
     )
 
-    with st.expander("🛠️ Advanced Settings"):
+    with st.expander("🛠️ 고급 엔진 세부 설정"):
 
         simplify_m = st.slider(
-            "GPS Simplification Tolerance (m)",
+            "GPS 데이터 압축 허용 오차 (m)",
             0.0,
             50.0,
             15.0,
@@ -465,7 +465,7 @@ with col_map:
         )
 
         recent_n = st.slider(
-            "Recent Segment Window",
+            "최근 주행 세그먼트 탐색 창",
             0,
             30,
             0,
@@ -473,7 +473,7 @@ with col_map:
         )
 
         near_road_threshold_m = st.slider(
-            "Near-road Auto Accept Distance (m)",
+            "인접 도로 영역 자동 매핑 거리 (m)",
             100.0,
             3000.0,
             1500.0,
@@ -481,7 +481,7 @@ with col_map:
         )
 
     # -----------------------------------------------------
-    # BASE MAP
+    # 베이스 지도 생성 (모바일 로딩 속도를 위해 가벼운 Positron 지정)
     # -----------------------------------------------------
 
     base_map = folium.Map(
@@ -491,13 +491,13 @@ with col_map:
     )
 
     folium.TileLayer(
-        "OpenStreetMap",
-        name="Road Map"
+        "CartoDB Positron",
+        name="라이트 맵"
     ).add_to(base_map)
 
     folium.TileLayer(
-        "CartoDB Positron",
-        name="Light Map"
+        "OpenStreetMap",
+        name="일반 도로망"
     ).add_to(base_map)
 
     draw_plugin = Draw(
@@ -527,7 +527,7 @@ with col_map:
     map_placeholder = st.empty()
 
 # =========================================================
-# MAP RENDER
+# 지도 컴포넌트 동적 렌더링
 # =========================================================
 
 with map_placeholder:
@@ -535,12 +535,13 @@ with map_placeholder:
     map_data = st_folium(
         base_map,
         width="100%",
-        height=700,
+        height=550,  # 갤럭시 화면 비율에 최적화된 모바일 전용 높이 조정
+        use_container_width=True,
         key=f"draw_map_{st.session_state.map_instance_id}"
     )
 
 # =========================================================
-# PATH PARSE
+# 수신된 노선 드로잉 데이터 파싱
 # =========================================================
 
 current_path = []
@@ -563,7 +564,7 @@ if map_data and map_data.get("all_drawings"):
             ]
 
 # =========================================================
-# ENGINE EXECUTION
+# 백엔드 엔진 연산 실행
 # =========================================================
 
 result_df = pd.DataFrame()
@@ -589,14 +590,14 @@ if current_path:
     metrics = result["metrics"]
 
 # =========================================================
-# RESULT MAP
+# 연산 결과 시각화 레이어 렌더링
 # =========================================================
 
 if current_path and polygon_wgs84 is not None:
 
     result_map = folium.Map(
         location=current_path[0],
-        zoom_start=10,
+        zoom_start=11,
         control_scale=True
     )
 
@@ -604,7 +605,7 @@ if current_path and polygon_wgs84 is not None:
         "CartoDB Positron"
     ).add_to(result_map)
 
-    # Animated route
+    # 실시간 애니메이션 동선 표시
     AntPath(
         locations=current_path,
         color="#00796B",
@@ -613,7 +614,7 @@ if current_path and polygon_wgs84 is not None:
         delay=1000
     ).add_to(result_map)
 
-    # Corridor polygon
+    # 관제 회랑 폴리곤 마스킹
     poly_coords = [
         (p[1], p[0])
         for p in polygon_wgs84.exterior.coords
@@ -627,7 +628,7 @@ if current_path and polygon_wgs84 is not None:
         fill_opacity=0.12
     ).add_to(result_map)
 
-    # Result markers
+    # 매핑된 법정동 중심 포인트 오버레이
     for _, row in result_df.iterrows():
 
         folium.CircleMarker(
@@ -643,6 +644,7 @@ if current_path and polygon_wgs84 is not None:
             tooltip=row["토지소재지명"]
         ).add_to(result_map)
 
+    # 동적 고유 키 생성용 지문 연산
     path_fingerprint = (
         len(current_path)
         + int(metrics.get("raw_km", 0) * 100)
@@ -654,27 +656,28 @@ if current_path and polygon_wgs84 is not None:
             f"""
 📊 실시간 노선 분석 리포트
 
-- 원본 거리: {metrics.get("raw_km", 0):.2f} km
-- 압축 거리: {metrics.get("simplified_km", 0):.2f} km
-- 활성 세그먼트: {metrics.get("segment_count", 0)}
-- 매핑 권역 수: {metrics.get("matched_count", 0)}
+- 원본 주행 거리: {metrics.get("raw_km", 0):.2f} km
+- 알고리즘 압축 거리: {metrics.get("simplified_km", 0):.2f} km
+- 활성 주행 세그먼트: {metrics.get("segment_count", 0)} 개
+- 최종 매핑 권역 수: {metrics.get("matched_count", 0)} 개
 """
         )
 
         _ = st_folium(
             result_map,
             width="100%",
-            height=700,
+            height=550,
+            use_container_width=True,
             key=f"result_map_{st.session_state.map_instance_id}_{path_fingerprint}"
         )
 
 # =========================================================
-# RIGHT PANEL
+# 우측 매핑 결과 리포트 및 데이터 반환 패널
 # =========================================================
 
 with col_result:
 
-    st.subheader("📋 Dispatch Result Regions")
+    st.subheader("📋 매핑 완료된 배차 대상 권역")
 
     if not result_df.empty:
 
@@ -688,7 +691,7 @@ with col_result:
         csv_text = ",".join(town_names)
 
         st.success(
-            f"✅ {len(town_names)}개 권역 매핑 완료"
+            f"✅ 총 {len(town_names)}개 법정동 권역 매핑 완료"
         )
 
         st.code(
@@ -697,7 +700,7 @@ with col_result:
         )
 
         # -------------------------------------------------
-        # DOWNLOAD
+        # 데이터 내보내기용 컬럼 매칭 및 포맷팅
         # -------------------------------------------------
 
         export_columns = [
@@ -718,14 +721,14 @@ with col_result:
         )
 
         st.download_button(
-            label="📥 CSV 다운로드",
+            label="📥 매핑 데이터 CSV 다운로드",
             data=csv_data,
             file_name="dispatch_regions.csv",
             mime="text/csv",
             use_container_width=True
         )
 
-        with st.expander("🔍 상세 데이터"):
+        with st.expander("🔍 매핑 세부 데이터 테이블 보기"):
 
             st.dataframe(
                 result_df[export_columns],
@@ -737,11 +740,11 @@ with col_result:
 
         st.info(
             """
-💡 사용 방법
+💡 **모바일 사용 방법 안내**
 
-1. 지도 우측 상단 선 그리기 툴 선택
-2. 배송/주행 경로 드로잉
-3. 실시간 corridor + heading filtering 수행
-4. 권역 자동 매핑 및 CSV 추출
+1. 지도의 우측 상단 **선 그리기 아이콘(Polyline)**을 터치하세요.
+2. 갤럭시 화면 위에 손가락으로 주행 경로를 슥슥 이어서 드로잉하세요.
+3. 드로잉을 완료(마지막 점 다시 터치)하면, 실시간으로 회랑 영역과 전방 시야각 필터링이 계산됩니다.
+4. 자동으로 추출된 하단 권역 리스트와 통계 리포트를 확인하고 CSV로 내보내세요.
 """
         )
