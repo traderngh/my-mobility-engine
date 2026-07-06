@@ -221,7 +221,7 @@ if "global_path" not in st.session_state:
 # =========================================================
 
 st.title("📦 AI 모빌리티 배차 관제 엔진 vFinal")
-st.caption("정밀 투영계(EPSG:5179) + STRtree 공간 가속 + 모바일 터치 튕김 방지 시스템 락 반영")
+st.caption("정밀 투영계(EPSG:5179) + STRtree 공간 가속 + 모바일 터치 자동 종료 방어 + 국문 고해상도 Vworld 지도 연동")
 st.write("---")
 
 col_map, col_result = st.columns([13, 11])
@@ -244,24 +244,31 @@ with col_map:
         near_road_threshold_m = st.slider("인접 도로 자동 매핑 거리 (m)", 100.0, 3000.0, 1500.0, 100.0)
 
     # -----------------------------------------------------
-    # 지도 영역을 독립 락(Fragment)처리하여 드로잉 중 리셋 방지
+    # 지도 영역 국문 패치 및 프래그먼트 격리
     # -----------------------------------------------------
     @st.fragment
     def render_interactive_map():
         base_map = folium.Map(location=DEFAULT_CENTER, zoom_start=11, control_scale=True)
-        folium.TileLayer("CartoDB Positron", name="라이트 맵").add_to(base_map)
+        
+        # 100% 한글 표기 브이월드(Vworld) 공공 배경지도 레이어 적용
+        folium.TileLayer(
+            tiles="https://xdworld.vworld.kr/2d/Base/service/{z}/{x}/{y}.png",
+            attr="Vworld",
+            name="브이월드 한글 지도",
+            overlay=False,
+            control=True
+        ).add_to(base_map)
         
         draw_plugin = Draw(
             export=False,
             position="topright",
             draw_options={
-                "polyline": {"allowIntersection": True, "shapeOptions": {"color": "#00B0FF", "weight": 5, "opacity": 0.9}},
+                "polyline": {"allowIntersection": True, "shapeOptions": {"color": "#00B0FF", "weight": 6, "opacity": 0.95}},
                 "polygon": False, "rectangle": False, "circle": False, "marker": False, "circlemarker": False
             }
         )
         draw_plugin.add_to(base_map)
         
-        # 지도 렌더링 및 입력 대기
         map_data = st_folium(
             base_map,
             height=500,
@@ -269,7 +276,6 @@ with col_map:
             key=f"input_map_{st.session_state.map_instance_id}"
         )
         
-        # 선 그리기가 최종 완료되었을 때만 전역 세션으로 좌표를 밀어냄
         if map_data and map_data.get("all_drawings"):
             drawings = map_data["all_drawings"]
             if drawings:
@@ -279,7 +285,7 @@ with col_map:
                     path = [[c[1], c[0]] for c in geom["coordinates"]]
                     if path != st.session_state.global_path:
                         st.session_state.global_path = path
-                        st.rerun() # 선 그리기가 완전히 끝났을 때만 전체 새로고침 트리거
+                        st.rerun()
 
     render_interactive_map()
 
@@ -305,7 +311,13 @@ if current_path:
 # 결과 지도 및 다운로드 뷰 레이아웃
 if current_path and polygon_wgs84 is not None:
     result_map = folium.Map(location=current_path[0], zoom_start=11, control_scale=True)
-    folium.TileLayer("CartoDB Positron").add_to(result_map)
+    
+    # 결과 지도 역시 한글 지도로 통일
+    folium.TileLayer(
+        tiles="https://xdworld.vworld.kr/2d/Base/service/{z}/{x}/{y}.png",
+        attr="Vworld",
+        name="브이월드 한글 지도"
+    ).add_to(result_map)
 
     AntPath(locations=current_path, color="#00796B", pulse_color="#00E5FF", weight=5, delay=1000).add_to(result_map)
     
@@ -346,6 +358,5 @@ with col_result:
 💡 **모바일 사용 방법 안내**
 1. 지도의 우측 상단 **선 그리기 아이콘**을 선택합니다.
 2. 갤럭시 화면에 원하는 경로를 터치하여 쭉 이어 그립니다.
-3. 선 그리기가 끝나면 **마지막 점을 한 번 더 터치**하여 드로잉을 완료해 주세요.
-4. 드로잉이 최종 완료되는 순간 하단에 매핑 영역이 즉시 계산됩니다.
+3. **[중요!]** 모바일 터치 오작동으로 선이 3~4번째에서 제멋대로 끊겨도 당황하지 마세요! 이미 끊긴 선을 기준으로 하단 연산은 돌아갑니다. 만약 선을 완벽하게 새로 다시 그리고 싶다면 상단의 **"🔄 전체 초기화"** 버튼을 누르고 다시 슥슥 그려주시면 됩니다.
 """)
