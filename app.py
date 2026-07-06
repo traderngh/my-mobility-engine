@@ -1,7 +1,7 @@
 import streamlit as st
 import pandas as pd
 import folium
-from folium.plugins import Draw, AntPath
+from folium.plugins import AntPath
 import numpy as np
 
 from shapely.geometry import LineString, Point
@@ -29,13 +29,11 @@ EPSILON = 1e-6
 DEFAULT_CENTER = [37.5665, 126.9780]
 CSV_PATH = "법정동좌표_좌표완성.csv"
 
-# 세션 상태 초기화 (모바일 터치 튕김 방지 버퍼 저장소)
+# 세션 상태 초기화 (순수 좌표 누적형 데이터 구조)
 if "map_instance_id" not in st.session_state:
     st.session_state.map_instance_id = 0
 if "active_path" not in st.session_state:
     st.session_state.active_path = []
-if "calculated_path" not in st.session_state:
-    st.session_state.calculated_path = []
 
 # =========================================================
 # 좌표계 정의 (WGS84 <-> UTM-K 수치 매핑)
@@ -60,7 +58,7 @@ def load_base_db(path: str):
 
     df = (
         df
-        .dropna(subset=["위도", "경도"])
+        .dropna(subset=["위도", "경度"])
         .rename(columns={"위도": "lat", "경도": "lng"})
     )
 
@@ -81,7 +79,7 @@ except Exception as e:
 # 코어 관제 연산 엔진
 # =========================================================
 
-def run_dispatch_engine(df, path_coords, corridor_km=5.0, heading_angle_deg=60.0, simplify_m=15.0, recent_n=0, near_road_threshold_m=1500.0):
+def run_dispatch_engine(df, path_coords, corridor_km=5.0, heading_angle_deg=60.0, simplify_m=15.0, near_road_threshold_m=1500.0):
     if not path_coords or len(path_coords) < 2:
         return {"result_df": pd.DataFrame(), "polygon_wgs84": None, "metrics": {}}
 
@@ -165,7 +163,7 @@ def run_dispatch_engine(df, path_coords, corridor_km=5.0, heading_angle_deg=60.0
 # =========================================================
 
 st.title("📦 AI 모빌리티 배차 관제 엔진 vFinal")
-st.caption("모바일 터치 튕김 현상 원천 차단 버전 (클릭 방식 복원 및 수동 연산 락 적용)")
+st.caption("모바일 초안정 버전 (Draw 플러그인 제거 및 지도 터치 클릭 큐 매핑 시스템)")
 st.write("---")
 
 col_map, col_result = st.columns([13, 11])
@@ -173,23 +171,19 @@ col_map, col_result = st.columns([13, 11])
 with col_map:
     st.subheader("🗺️ 실시간 매핑 관제 지도")
 
-    # 가로 배치 버튼으로 깔끔하게 정렬
+    # 상단 제어 버튼 배치
     btn_col1, btn_col2 = st.columns(2)
     with btn_col1:
         if st.button("🔄 전체 초기화", use_container_width=True):
             st.session_state.map_instance_id += 1
             st.session_state.active_path = []
-            st.session_state.calculated_path = []
             st.rerun()
             
     with btn_col2:
-        # 사용자가 선을 다 그린 뒤 누르는 실행 마스터 버튼
-        if st.button("🚀 관제 연산 실행 및 고정", type="primary", use_container_width=True):
+        if st.button("⬅️ 직전 점 취소", use_container_width=True):
             if st.session_state.active_path:
-                st.session_state.calculated_path = st.session_state.active_path
+                st.session_state.active_path.pop()
                 st.rerun()
-            else:
-                st.warning("먼저 지도에 선을 그려주세요!")
 
     st.write("### ⚙️ 관제 파라미터 제어")
     corridor_km = st.slider("관제 회랑 반경 (km)", 0.5, 10.0, 5.0, 0.5)
@@ -200,63 +194,74 @@ with col_map:
         near_road_threshold_m = st.slider("인접 도로 자동 매핑 거리 (m)", 100.0, 3000.0, 1500.0, 100.0)
 
     # -----------------------------------------------------
-    # 실시간 입력 지도 (Fragment 격리를 통한 불시 새로고침 방어)
+    # 실시간 좌표 축적형 지도 구성 (Fragment 격리 제거하여 즉각 반영)
     # -----------------------------------------------------
-    @st.fragment
-    def render_interactive_map():
-        base_map = folium.Map(location=DEFAULT_CENTER, zoom_start=11, control_scale=True)
-        
-        # 100% 한글 지도 적용
-        folium.TileLayer(
-            tiles="https://xdworld.vworld.kr/2d/Base/service/{z}/{x}/{y}.png",
-            attr="Vworld",
-            name="브이월드 한글 지도",
-            overlay=False,
-            control=True
+    # 사용자가 선을 입력할 베이스 지도 정의
+    if st.session_state.active_path:
+        start_center = st.session_state.active_path[-1]
+    else:
+        start_center = DEFAULT_CENTER
+
+    base_map = folium.Map(location=start_center, zoom_start=11, control_scale=True)
+    
+    # 100% 한글 브이월드 지도 레이어 연동
+    folium.TileLayer(
+        tiles="https://xdworld.vworld.kr/2d/Base/service/{z}/{x}/{y}.png",
+        attr="Vworld",
+        name="브이월드 한글 지도",
+        overlay=False,
+        control=False
+    ).add_to(base_map)
+
+    # 사용자가 현재까지 누적한 경로와 점들을 지도 위에 직접 가시화
+    if st.session_state.active_path:
+        # 진행 경로 표시
+        folium.PolyLine(
+            st.session_state.active_path,
+            color="#00B0FF",
+            weight=5,
+            opacity=0.85
         ).add_to(base_map)
         
-        draw_plugin = Draw(
-            export=False,
-            position="topright",
-            draw_options={
-                "polyline": {
-                    "allowIntersection": True,
-                    "shapeOptions": {"color": "#00B0FF", "weight": 5, "opacity": 0.9}
-                },
-                "polygon": False, "rectangle": False, "circle": False, "marker": False, "circlemarker": False
-            }
-        )
-        draw_plugin.add_to(base_map)
-        
-        map_data = st_folium(
-            base_map,
-            height=450,
-            use_container_width=True,
-            key=f"input_map_{st.session_state.map_instance_id}"
-        )
-        
-        # 점을 찍을 때마다 백그라운드 세션에 조용히 저장 (Rerun으로 끊기지 않음)
-        if map_data and map_data.get("all_drawings"):
-            drawings = map_data["all_drawings"]
-            if drawings:
-                last_draw = drawings[-1]
-                geom = last_draw.get("geometry")
-                if geom and geom["type"] == "LineString":
-                    path = [[c[1], c[0]] for c in geom["coordinates"]]
-                    st.session_state.active_path = path
+        # 꼭짓점 마커 오버레이
+        for i, pt in enumerate(st.session_state.active_path):
+            folium.CircleMarker(
+                location=pt,
+                radius=4,
+                color="#00E5FF",
+                fill=True,
+                fill_color="#00B0FF",
+                fill_opacity=0.9,
+                popup=f"{i+1}번째 경로점"
+            ).add_to(base_map)
 
-    render_interactive_map()
+    # 실시간으로 동기화하되, Draw 인터페이스를 완전히 도려내어 충돌 유실을 차단
+    map_data = st_folium(
+        base_map,
+        height=450,
+        use_container_width=True,
+        key=f"touch_input_map_{st.session_state.map_instance_id}"
+    )
+
+    # 모바일 브라우저의 가장 순수한 터치 다운(last_clicked) 이벤트 가로채기 적용
+    if map_data and map_data.get("last_clicked"):
+        clicked_pt = [map_data["last_clicked"]["lat"], map_data["last_clicked"]["lng"]]
+        
+        # 중복 이벤트 트리거 방지 로직 결합
+        if not st.session_state.active_path or st.session_state.active_path[-1] != clicked_pt:
+            st.session_state.active_path.append(clicked_pt)
+            st.rerun()
 
 # =========================================================
 # 백엔드 엔진 연산 및 결과 노출
 # =========================================================
 
-current_path = st.session_state.calculated_path
+current_path = st.session_state.active_path
 result_df = pd.DataFrame()
 polygon_wgs84 = None
 metrics = {}
 
-if current_path:
+if len(current_path) >= 2:
     result = run_dispatch_engine(
         df=df_base, path_coords=current_path, corridor_km=corridor_km,
         heading_angle_deg=heading_angle_deg, simplify_m=simplify_m,
@@ -267,7 +272,7 @@ if current_path:
     metrics = result["metrics"]
 
 # 결과 지도 및 데이터 리포트 출력
-if current_path and polygon_wgs84 is not None:
+if len(current_path) >= 2 and polygon_wgs84 is not None:
     result_map = folium.Map(location=current_path[0], zoom_start=11, control_scale=True)
     
     folium.TileLayer(
@@ -288,7 +293,8 @@ if current_path and polygon_wgs84 is not None:
 
     with col_map:
         st.info(f"""
-📊 **최종 노선 분석 리포트**
+📊 **실시간 노선 분석 리포트**
+- 입력된 총 경유지: {len(current_path)} 개
 - 원본 주행 거리: {metrics.get("raw_km", 0):.2f} km
 - 알고리즘 압축 거리: {metrics.get("simplified_km", 0):.2f} km
 - 최종 매핑 권역 수: {metrics.get("matched_count", 0)} 개
@@ -312,11 +318,11 @@ with col_result:
             st.dataframe(result_df[export_columns], use_container_width=True, hide_index=True)
     else:
         st.info("""
-💡 **모바일 사용 방법 (안정화 버전)**
+💡 **모바일 한글 지도 사용 방법**
 
-1. 지도의 우측 상단 **선 그리기 아이콘**을 클릭합니다.
-2. 모바일 화면의 원하는 도로 포인트들을 **차례대로 톡톡 터치(클릭)**하여 경로를 연결해 나갑니다.
-3. 선 그리기가 중간에 멈추거나 끊길 염려 없이, 원하는 만큼 끝까지 점을 다 찍어줍니다.
-4. 선 그리기가 완전히 끝났다면 지도 위에 있는 빨간색 **"🚀 관제 연산 실행 및 고정"** 버튼을 터치해 주세요.
-5. 버튼을 누르는 순간 하단에 깔끔한 **한글 지도 분석 리포트**와 **CSV 다운로드 창**이 출력됩니다.
+1. 별도의 그리기 도구 아이콘을 누를 필요가 없습니다.
+2. 지도의 원하는 도로망을 **손가락으로 순서대로 툭툭 터치(클릭)**하세요.
+3. 터치할 때마다 실시간으로 파란색 경로선과 포인트가 누적 연산됩니다.
+4. 최소 **2개 이상의 점**이 찍히는 순간 하단에 실시간 관제 리포트와 완벽한 **한글 지명 권역**이 도출됩니다.
+5. 잘못 찍었을 경우 상단의 **"⬅️ 직전 점 취소"** 버튼을 누르면 마지막 좌표만 안전하게 제거됩니다.
 """)
